@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RentEase – Vendor</title><link rel="stylesheet" href="css/style.css"></head>
+<body>
+<header><h1>RentEase</h1><div><span id="who"></span><button class="alt sm" onclick="Auth.logout()">Log out</button></div></header>
+<main>
+  <div class="tabs"><button id="tReq" class="active">Booking requests</button><button id="tItems">My items</button></div>
+
+  <section id="req">
+    <h2>Booking requests</h2>
+    <div class="wrap"><table><thead><tr><th>Item</th><th>Customer</th><th>Phone</th><th>From</th><th>To</th><th>Total</th><th>Status</th><th></th></tr></thead><tbody id="rb"></tbody></table></div>
+  </section>
+
+  <section id="items" class="hidden">
+    <div class="card" style="margin-bottom:18px"><h2 id="formTitle">Add an item</h2>
+      <div class="row">
+        <div style="flex:2"><label for="n">Title</label><input id="n"></div>
+        <div><label for="c">Category</label><select id="c"></select></div>
+        <div><label for="p">Price per day (₹)</label><input id="p" type="number" min="1"></div>
+        <div><label for="dep">Security deposit (₹)</label><input id="dep" type="number" min="0"></div>
+      </div>
+      <label for="img">Image URL (optional)</label><input id="img">
+      <label for="d">Description</label><textarea id="d" rows="2"></textarea>
+      <label style="display:flex;gap:8px;align-items:center"><input id="av" type="checkbox" checked style="width:auto"> Available for booking</label><br>
+      <div class="row"><button id="save">Add item</button><button id="reset" class="danger hidden">Cancel edit</button></div>
+    </div>
+    <div id="list" class="grid"></div>
+  </section>
+</main>
+<script src="js/api.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let editId = null, myItems = [];
+
+(async () => {
+  const u = await Auth.guard("VENDOR"); if(!u) return;
+  $("who").textContent = u.name;
+  try{ const cats = await api("/categories"); $("c").innerHTML = cats.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join(""); }catch(e){ toast(e.message); }
+  loadReq();
+})();
+
+function tab(t){
+  $("req").classList.toggle("hidden", t!=="req"); $("items").classList.toggle("hidden", t!=="items");
+  $("tReq").classList.toggle("active", t==="req"); $("tItems").classList.toggle("active", t==="items");
+  t==="req" ? loadReq() : loadItems();
+}
+$("tReq").onclick = () => tab("req"); $("tItems").onclick = () => tab("items");
+
+async function loadReq(){
+  try{
+    const b = await api("/vendor/bookings"); b.sort((x,y)=> y.id - x.id);
+    $("rb").innerHTML = b.length ? b.map(x => `<tr><td>${esc(x.itemTitle)}</td><td>${esc(x.customerName)}</td><td>${esc(x.customerPhone||"-")}</td>
+      <td>${esc(x.startDate)}</td><td>${esc(x.endDate)}</td><td>₹${esc(x.totalAmount)}</td>
+      <td><span class="badge ${esc(x.status)}">${esc(x.status)}</span></td>
+      <td>${x.status==="PENDING"?`<button class="ok sm" onclick="act(${x.id},'approve')">Approve</button> <button class="danger sm" onclick="act(${x.id},'reject')">Reject</button>`
+          : x.status==="APPROVED"?`<button class="sm" onclick="act(${x.id},'complete')">Mark returned</button>`:""}</td></tr>`).join("")
+      : `<tr><td colspan="8" class="empty">No booking requests yet.</td></tr>`;
+  }catch(e){ toast(e.message); }
+}
+const done = {approve:"approved", reject:"rejected", complete:"completed"};
+async function act(id, a){
+  try{ await api(`/vendor/bookings/${id}/${a}`,"PUT"); toast("Booking " + done[a] + ".",true); loadReq(); }
+  catch(e){ toast(e.message); }
+}
+
+async function loadItems(){
+  try{
+    myItems = await api("/vendor/items");
+    $("list").innerHTML = myItems.length ? myItems.map(i => `<div class="card item"><h3>${esc(i.title)}</h3><p>${esc(i.description)}</p>
+      <p>${esc(i.categoryName||"")} · ${i.available?"Available":"Unavailable"}</p>
+      <div class="row"><span class="price">₹${esc(i.pricePerDay)}/day</span>
+      <button class="sm" onclick="edit(${i.id})">Edit</button><button class="danger sm" onclick="del(${i.id})">Delete</button></div></div>`).join("")
+      : `<div class="empty">You haven't listed anything yet. Add your first item above.</div>`;
+  }catch(e){ toast(e.message); }
+}
+function clearForm(){
+  editId = null; ["n","p","dep","img","d"].forEach(i=>$(i).value=""); $("av").checked = true;
+  $("formTitle").textContent = "Add an item"; $("save").textContent = "Add item"; $("reset").classList.add("hidden");
+}
+function edit(id){
+  const i = myItems.find(x=>x.id===id); editId = id;
+  $("n").value=i.title; $("p").value=i.pricePerDay; $("dep").value=i.securityDeposit??""; $("img").value=i.imageUrl||"";
+  $("d").value=i.description||""; $("av").checked=i.available; if(i.categoryId) $("c").value=i.categoryId;
+  $("formTitle").textContent = "Edit item"; $("save").textContent = "Save changes"; $("reset").classList.remove("hidden");
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+$("reset").onclick = clearForm;
+$("save").onclick = async () => {
+  const body = {title:$("n").value.trim(), description:$("d").value.trim(), pricePerDay:Number($("p").value),
+    securityDeposit:Number($("dep").value)||0, imageUrl:$("img").value.trim(), available:$("av").checked, categoryId:Number($("c").value)};
+  if(!body.title || !(body.pricePerDay > 0)) return toast("Enter a title and a price greater than 0.");
+  try{
+    editId ? await api("/vendor/items/"+editId,"PUT",body) : await api("/vendor/items","POST",body);
+    toast(editId ? "Item updated." : "Item added.", true); clearForm(); loadItems();
+  }catch(e){ toast(e.message); }
+};
+async function del(id){
+  if(!confirm("Delete this item?")) return;
+  try{ await api("/vendor/items/"+id,"DELETE"); toast("Item deleted.",true); loadItems(); }catch(e){ toast(e.message); }
+}
+</script></body></html>

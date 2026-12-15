@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RentEase – Sign in</title><link rel="stylesheet" href="css/style.css"></head>
+<body>
+<div class="auth card">
+  <h1>RentEase</h1><p>Rent what you need. List what you don't.</p>
+  <div class="tabs"><button id="tLogin" class="active" type="button">Log in</button><button id="tReg" type="button">Create account</button></div>
+  <div id="regOnly" class="hidden">
+    <label for="name">Full name</label><input id="name">
+    <label for="phone">Phone</label><input id="phone" type="tel">
+    <label for="role">I want to</label>
+    <select id="role"><option value="CUSTOMER">Rent items (customer)</option><option value="VENDOR">List items for rent (vendor)</option></select>
+  </div>
+  <label for="email">Email</label><input id="email" type="email">
+  <label for="password">Password</label><input id="password" type="password">
+  <br><button id="go" style="width:100%">Log in</button>
+</div>
+<script src="js/api.js"></script>
+<script>
+let mode = "login";
+const $ = id => document.getElementById(id);
+function setMode(m){
+  mode = m;
+  $("regOnly").classList.toggle("hidden", m==="login");
+  $("tLogin").classList.toggle("active", m==="login");
+  $("tReg").classList.toggle("active", m==="register");
+  $("go").textContent = m==="login" ? "Log in" : "Create account";
+}
+$("tLogin").onclick = () => setMode("login");
+$("tReg").onclick = () => setMode("register");
+function redirect(u){ location.href = u.role === "VENDOR" ? "vendor.html" : "customer.html"; }
+
+// If a session already exists, skip the login page
+api("/auth/me").then(redirect).catch(()=>{});
+
+$("go").onclick = async () => {
+  const email = $("email").value.trim(), password = $("password").value;
+  if(!email || !password) return toast("Enter your email and password.");
+  try{
+    if(mode === "register"){
+      const name = $("name").value.trim();
+      if(!name) return toast("Enter your name.");
+      await api("/auth/register","POST",{name,email,password,phone:$("phone").value.trim(),role:$("role").value});
+      toast("Account created. Logging you in…", true);
+    }
+    const d = await api("/auth/login","POST",{email,password});
+    redirect(d);
+  }catch(e){ toast(e.message); }
+};
+</script></body></html>

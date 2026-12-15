@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RentEase – Customer</title><link rel="stylesheet" href="css/style.css"></head>
+<body>
+<header><h1>RentEase</h1><div><span id="who"></span><button class="alt sm" onclick="Auth.logout()">Log out</button></div></header>
+<main>
+  <div class="tabs"><button id="tBrowse" class="active">Browse items</button><button id="tMine">My bookings</button></div>
+
+  <section id="browse">
+    <div class="row card" style="margin-bottom:18px">
+      <div style="flex:3"><label for="q">Search</label><input id="q" placeholder="Camera, projector, drill…"></div>
+      <div><label for="cat">Category</label><select id="cat"><option value="">All categories</option></select></div>
+      <div style="flex:0"><button id="searchBtn">Search</button></div>
+    </div>
+    <div id="items" class="grid"></div>
+  </section>
+
+  <section id="mine" class="hidden">
+    <h2>My bookings</h2>
+    <div class="wrap"><table><thead><tr><th>Item</th><th>Vendor</th><th>From</th><th>To</th><th>Total</th><th>Status</th><th></th></tr></thead><tbody id="bk"></tbody></table></div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <h2 id="dTitle">Book item</h2>
+  <label for="start">Start date</label><input type="date" id="start">
+  <label for="end">End date</label><input type="date" id="end">
+  <p id="dTotal" class="price"></p>
+  <div class="row"><button id="confirm">Request booking</button><button class="danger" id="cancelDlg">Close</button></div>
+</dialog>
+
+<script src="js/api.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let current = null;
+
+(async () => {
+  const u = await Auth.guard("CUSTOMER"); if(!u) return;
+  $("who").textContent = u.name;
+  try{
+    const cats = await api("/categories");
+    $("cat").innerHTML += cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+  }catch(e){ toast(e.message); }
+  loadItems();
+})();
+
+function tab(t){
+  $("browse").classList.toggle("hidden", t!=="browse"); $("mine").classList.toggle("hidden", t!=="mine");
+  $("tBrowse").classList.toggle("active", t==="browse"); $("tMine").classList.toggle("active", t==="mine");
+  if(t==="mine") loadBookings();
+}
+$("tBrowse").onclick = () => tab("browse"); $("tMine").onclick = () => tab("mine");
+
+async function loadItems(){
+  const p = new URLSearchParams();
+  if($("q").value.trim()) p.set("keyword",$("q").value.trim());
+  if($("cat").value) p.set("categoryId",$("cat").value);
+  try{
+    const items = await api("/items" + (p.toString() ? "?" + p : ""));
+    $("items").innerHTML = items.length ? items.map(i => `
+      <div class="card item"><h3>${esc(i.title)}</h3>
+      <p>${esc(i.description)}</p>
+      <p>${esc(i.categoryName||"")} · by ${esc(i.vendorName||"")}${i.securityDeposit?` · Deposit ₹${esc(i.securityDeposit)}`:""}</p>
+      <div class="row"><span class="price">₹${esc(i.pricePerDay)}/day</span>
+      ${i.available ? `<button class="sm" onclick='openBook(${JSON.stringify({id:i.id,title:i.title,price:i.pricePerDay})})'>Book</button>`
+                    : `<span class="badge CANCELLED">Unavailable</span>`}</div></div>`).join("")
+      : `<div class="empty">No items match your search. Try a different keyword or category.</div>`;
+  }catch(e){ toast(e.message); }
+}
+$("searchBtn").onclick = loadItems;
+$("cat").onchange = loadItems;
+$("q").addEventListener("keydown", e => { if(e.key==="Enter") loadItems(); });
+
+function openBook(it){
+  current = it; $("dTitle").textContent = "Book " + it.title;
+  $("start").min = $("end").min = today(); $("start").value = $("end").value = ""; $("dTotal").textContent = "";
+  $("dlg").showModal();
+}
+function updateTotal(){
+  const s=$("start").value, e=$("end").value;
+  $("dTotal").textContent = (s && e && e>=s) ? `${nDays(s,e)} day(s) · Total ₹${nDays(s,e)*current.price}` : "";
+}
+$("start").onchange = () => { $("end").min = $("start").value || today(); updateTotal(); };
+$("end").onchange = updateTotal;
+$("cancelDlg").onclick = () => $("dlg").close();
+
+$("confirm").onclick = async () => {
+  const s=$("start").value, e=$("end").value;
+  if(!s || !e) return toast("Choose both dates.");
+  if(e < s) return toast("End date must be on or after the start date.");
+  try{
+    await api("/customer/bookings","POST",{itemId:current.id,startDate:s,endDate:e});
+    $("dlg").close(); toast("Booking requested. Waiting for the vendor to approve.", true); tab("mine");
+  }catch(err){ toast(err.message); }   // 409 → "Item is already booked for these dates"
+};
+
+async function loadBookings(){
+  try{
+    const b = await api("/customer/bookings");
+    b.sort((x,y)=> y.id - x.id);
+    $("bk").innerHTML = b.length ? b.map(x => `<tr><td>${esc(x.itemTitle)}</td><td>${esc(x.vendorName)}</td><td>${esc(x.startDate)}</td><td>${esc(x.endDate)}</td>
+      <td>₹${esc(x.totalAmount)}</td><td><span class="badge ${esc(x.status)}">${esc(x.status)}</span></td>
+      <td>${(x.status==="PENDING"||x.status==="APPROVED")?`<button class="danger sm" onclick="cancelBk(${x.id})">Cancel</button>`:""}</td></tr>`).join("")
+      : `<tr><td colspan="7" class="empty">No bookings yet. Browse items to make your first booking.</td></tr>`;
+  }catch(e){ toast(e.message); }
+}
+async function cancelBk(id){
+  if(!confirm("Cancel this booking?")) return;
+  try{ await api(`/customer/bookings/${id}/cancel`,"PUT"); toast("Booking cancelled.",true); loadBookings(); }catch(e){ toast(e.message); }
+}
+</script></body></html>
